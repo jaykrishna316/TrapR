@@ -26,8 +26,8 @@ printed in full, or uploaded anywhere.
 ```bash
 TS_DIR="${HOME}/.trapr" && mkdir -p "$TS_DIR"
 curl -fsSL -o "$TS_DIR/trapr.py" \
-  https://raw.githubusercontent.com/jaykrishna316/TrapR/v0.5.3/trapr.py
-python3 "$TS_DIR/trapr.py" --version        # expect 0.5.3
+  https://raw.githubusercontent.com/jaykrishna316/TrapR/v0.6.0/trapr.py
+python3 "$TS_DIR/trapr.py" --version        # expect 0.6.0
 ```
 
 If the release page lists a SHA-256 for `trapr.py`, verify it (`shasum -a 256` on macOS,

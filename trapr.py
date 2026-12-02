@@ -50,7 +50,7 @@ import urllib.request
 from collections import Counter
 from pathlib import Path
 
-VERSION = "0.5.3"
+VERSION = "0.6.0"
 
 try:
     from tree_sitter_language_pack import get_parser as _ts_parser
@@ -269,6 +269,75 @@ def ast_tokens(text: str, ext: str) -> list[str]:
 
 def fingerprints(text: str, ext: str) -> dict[str, set[int]]:
     return {"tok": winnow(normalize(text, ext), 12, 6), "ast": winnow(ast_tokens(text, ext), 14, 6)}
+
+
+# ---- function-level ("unit") layer: catches partial copies, where only some functions of a file were taken
+BRACE_EXT = {".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".java", ".go", ".c", ".h", ".cpp", ".hpp", ".cs",
+             ".kt", ".swift", ".php", ".rs", ".scala", ".dart"}
+_STR_MASK = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|`(?:\\.|[^`\\])*`')
+_CONTROL = re.compile(r"\s*(?:else\s+)?(?:if|for|foreach|while|switch|catch|with|using|lock|synchronized|do)\b")
+UNIT_DROP = {"(", ")", "[", "]", ",", ";", ":"}   # layout a reformatter adds or removes; ignored by this layer
+UNIT_K = 12           # k-gram size for function fingerprints
+UNIT_MIN_FP = 6       # a function needs this many fingerprints (after boilerplate removal) to count
+UNIT_CONTAIN = 0.7    # share of a function's fingerprints that must appear in the suspect
+UNIT_COMMON = 4       # a fingerprint found in this many of your own functions is boilerplate
+UNIT_MODERATE = 8     # matched fingerprints across functions of one original file, for Moderate
+UNIT_STRONG = 40      # ... and for Strong (needs 2+ functions)
+
+
+def code_units(text: str, ext: str) -> list[str]:
+    """Source of every function or method: Python via ast, brace languages by matching braces."""
+    if ext == ".py":
+        try:
+            tree = pyast.parse(text)
+        except (SyntaxError, ValueError):
+            return []
+        return [seg for n in pyast.walk(tree) if isinstance(n, (pyast.FunctionDef, pyast.AsyncFunctionDef))
+                if (seg := pyast.get_source_segment(text, n))]
+    if ext not in BRACE_EXT:
+        return []
+    clean = strip_comments(text, ext)
+    masked = _STR_MASK.sub(lambda m: '"' + "x" * (len(m.group()) - 2) + '"', clean)
+    out, stack = [], []
+    for i, ch in enumerate(masked):
+        if ch == "{":
+            j = max(masked.rfind(";", 0, i), masked.rfind("}", 0, i), masked.rfind("{", 0, i)) + 1
+            sig = masked[j:i]
+            is_fn = "(" in sig and ")" in sig and not _CONTROL.match(sig)
+            stack.append(j if is_fn else None)
+        elif ch == "}" and stack:
+            start = stack.pop()
+            if start is not None and len(stack) <= 2:
+                out.append(clean[start:i + 1])
+    return out
+
+
+def unit_tokens(text: str, ext: str) -> list[str]:
+    return [t for t in normalize(text, ext) if t not in UNIT_DROP]
+
+
+UNIT_DATA = {"S", "N", "{", "}", "[", "]", "(", ")", ",", ":", ";", "="}
+UNIT_MAX_DATA = 0.6   # functions that are mostly literals (tool schemas, config tables) look alike everywhere
+
+
+def unit_fingerprints(text: str, ext: str) -> list[set[int]]:
+    out = []
+    for seg in code_units(text, ext):
+        raw = normalize(seg, ext)
+        if not raw or sum(t in UNIT_DATA for t in raw) / len(raw) > UNIT_MAX_DATA:
+            continue
+        u = winnow([t for t in raw if t not in UNIT_DROP], UNIT_K, 6)
+        if len(u) >= UNIT_MIN_FP:
+            out.append(u)
+    return out
+
+
+def unit_common(data: dict) -> set[int]:
+    """Fingerprints shared by many of the owner's own functions are boilerplate; cached per vault."""
+    if "_ucommon" not in data:
+        c = Counter(fp for f in data["files"].values() for u in f.get("units", []) for fp in u)
+        data["_ucommon"] = {fp for fp, n in c.items() if n >= UNIT_COMMON}
+    return data["_ucommon"]
 
 
 # ============================================================================ canaries
@@ -726,8 +795,9 @@ def distinctive(files: dict[str, str]) -> dict[str, list[str]]:
             parts = [x for x in re.split(r"_|(?<=[a-z0-9])(?=[A-Z])", ident) if x]
             if len(parts) >= 2 and not ident.isupper() and not ident.startswith("test"):
                 i_count[ident] += 1
-    strings = sorted(s_count, key=lambda s: (-min(len(s.split()), 12), -len(s)))[:10]
-    idents = sorted(i_count, key=lambda i: (-len(i), i))[:12]
+    # More leads than one hunt can search: `hunt` rotates through them week by week (see plan_queries).
+    strings = sorted(s_count, key=lambda s: (-min(len(s.split()), 12), -len(s)))[:30]
+    idents = sorted(i_count, key=lambda i: (-len(i), i))[:30]
     return {"strings": strings, "identifiers": idents}
 
 
@@ -780,6 +850,7 @@ def load_vault(path: str | Path) -> dict:
     data = json.loads(gzip.decompress(base64.b64decode("".join(m.group(1).split()))))
     for f in data["files"].values():
         f["tok"], f["ast"] = unpack(f["tok"]), unpack(f["ast"])
+        f["units"] = [unpack(u) for u in f.get("units", [])]
     return data
 
 
@@ -862,8 +933,8 @@ match means the model saw this code, in training or by fetching it. Never paste 
 | Grade | Criteria |
 |---|---|
 | **Definitive** | A known marker, OR canary behavior 6/6 |
-| **Strong** | Project tag with an unknown file suffix, OR both canary constants, OR structural similarity ≥ 60% |
-| **Moderate** | Structural similarity 35–60%, OR one canary constant |
+| **Strong** | Project tag with an unknown file suffix, OR both canary constants, OR structural similarity ≥ 60%, OR two or more functions copied (40+ matching fingerprints), OR moderate evidence from two different layers |
+| **Moderate** | Structural similarity 35–60%, OR at least one function copied, OR one canary constant of 9+ digits in source code (a lone shorter constant, or any constant in a data file, is coincidence) |
 | **Lead only** | Matched a string/identifier query but no verification layer fired |
 
 ### Step 4: Check attribution for Moderate and above
@@ -956,7 +1027,9 @@ def write_vault(path: Path, data: dict) -> None:
 
 def serializable(data: dict) -> dict:
     out = dict(data)
-    out["files"] = {k: {**v, "tok": pack(v["tok"]), "ast": pack(v["ast"])} for k, v in data["files"].items()}
+    out.pop("_ucommon", None)
+    out["files"] = {k: {**v, "tok": pack(v["tok"]), "ast": pack(v["ast"]), "units": [pack(u) for u in v.get("units", [])]}
+                    for k, v in data["files"].items()}
     return out
 
 
@@ -1089,8 +1162,10 @@ def build_index(root: Path, files: list[Path], secret: bytes, ptag: str, canarie
             # ordinary multiply-xor hash (FNV and friends) look like a partial copy of this file.
             if c.get("path") == rel and c.get("code"):
                 text = text.replace(c["code"], "")
-        fps = fingerprints(text, p.suffix.lower()) if not BOILERPLATE.search(rel) else {"tok": set(), "ast": set()}
+        boiler = BOILERPLATE.search(rel)
+        fps = fingerprints(text, p.suffix.lower()) if not boiler else {"tok": set(), "ast": set()}
         idx[rel] = {"ftag": ftag_of(secret, rel), "tok": fps["tok"], "ast": fps["ast"],
+                    "units": [] if boiler else unit_fingerprints(text, p.suffix.lower()),
                     "marked": bool(re.search(rf"\b{ptag}-[0-9a-f]{{8}}\b", text))}
     return idx
 
@@ -1275,7 +1350,8 @@ def cmd_mark(args):
         idx = build_index(root, [p for p in files if p not in new], secret, data["ptag"], data["canaries"])
         for rel, e in idx.items():
             o = data["files"][rel]
-            if (o["tok"], o["ast"]) != (e["tok"], e["ast"]):
+            # also refresh entries from vaults made before function-level fingerprints (0.6.0)
+            if (o["tok"], o["ast"]) != (e["tok"], e["ast"]) or (e["units"] and not o.get("units")):
                 data["files"][rel] = e
                 updated += 1
     if new or updated or inc_changed:
@@ -1395,9 +1471,20 @@ def scan_file(text: str, ext: str, data: dict, min_score: float = 0.35) -> dict 
     for m in re.finditer(rf"\b{data['ptag']}-([0-9a-f]{{8}})\b", text):
         (markers_known if m.group(1) in known else markers_unknown).append(known.get(m.group(1), m.group(0)))
     fps = fingerprints(text, ext)
+    common = unit_common(data)
+    ufps = winnow(unit_tokens(text, ext), UNIT_K, 6) if any(f.get("units") for f in data["files"].values()) else set()
     struct = []
     for rel, f in data["files"].items():
-        row = {"original": rel, "tok": 0.0, "ast": 0.0, "shared": 0}
+        row = {"original": rel, "tok": 0.0, "ast": 0.0, "shared": 0, "units": 0, "unit_total": 0, "unit_mass": 0}
+        for u in f.get("units", []):
+            u = u - common
+            if len(u) < UNIT_MIN_FP:
+                continue
+            row["unit_total"] += 1
+            hit = len(u & ufps)
+            if hit >= UNIT_MIN_FP and hit / len(u) >= UNIT_CONTAIN:
+                row["units"] += 1
+                row["unit_mass"] += hit
         for layer in ("tok", "ast"):
             orig = f[layer]
             if len(orig) < MIN_FP:          # too small to fingerprint meaningfully
@@ -1407,9 +1494,9 @@ def scan_file(text: str, ext: str, data: dict, min_score: float = 0.35) -> dict 
                 row[layer] = round(shared / len(orig), 3)
                 row["shared"] = max(row["shared"], shared)
         row["score"] = max(row["tok"], row["ast"])
-        if row["score"] >= min_score:
+        if row["score"] >= min_score or row["unit_mass"] >= UNIT_MODERATE:
             struct.append(row)
-    struct.sort(key=lambda r: -r["score"])
+    struct.sort(key=lambda r: (-r["score"], -r["unit_mass"]))
     # Canary constants only count in source code: data files (CSV, logs, ID lists, dumps) are full of
     # numbers and match a single constant by chance.
     consts = ({n: h for n, c in data["canaries"].items() if (h := constant_hits(text, c))}
@@ -1428,9 +1515,15 @@ def scan_file(text: str, ext: str, data: dict, min_score: float = 0.35) -> dict 
             return None
     full = any(b["matched"] == b["total"] for b in behavior)
     top = struct[0]["score"] if struct else 0
+    units_strong = any(r["unit_mass"] >= UNIT_STRONG and r["units"] >= 2 for r in struct)
+    # Moderate evidence from two different layers (whole-file shape, copied functions, a canary constant) counts as
+    # strong. Each layer alone flagged none of 4,700+ unrelated real files (tests/benchmark.py and the calibration
+    # in CHANGELOG 0.6.0). The layers aren't fully independent, but this only upgrades files already flagged.
+    layers = sum([top >= 0.35, any(r["unit_mass"] >= UNIT_MODERATE for r in struct), bool(consts)])
     if markers_known or full:
         grade = "definitive"
-    elif markers_unknown or any(len(h) == 2 for h in consts.values()) or top >= 0.6:
+    elif (markers_unknown or any(len(h) == 2 for h in consts.values()) or top >= 0.6 or units_strong
+          or layers >= 2):
         grade = "strong"
     else:
         grade = "moderate"
@@ -1454,7 +1547,11 @@ def describe(r: dict) -> list[str]:
     ev += [f"project tag with unknown suffix `{m}`" for m in r["unknown_markers"]]
     ev += [f"canary `{b['canary']}` behavior {b['matched']}/{b['total']} via `{b['function']}()`" for b in r["canary_behavior"]]
     ev += [f"canary `{n}` constants: {', '.join(h)}" for n, h in r["canary_constants"].items()]
-    ev += [f"structure matches `{s['original']}` (token {s['tok']:.0%}, AST {s['ast']:.0%})" for s in r["structural"]]
+    for s in r["structural"]:
+        if s["score"] >= 0.35:
+            ev.append(f"structure matches `{s['original']}` (token {s['tok']:.0%}, AST {s['ast']:.0%})")
+        if s.get("units"):
+            ev.append(f"{s['units']} of {s['unit_total']} functions of `{s['original']}` copied")
     return ev
 
 
@@ -1955,10 +2052,30 @@ def hunt_forks(data: dict, token: str, max_forks: int, min_score: float, log: li
     return findings, rows
 
 
+def plan_queries(queries: list[dict], limit: int, week: int) -> tuple[list[dict], str]:
+    """Marker and canary queries every time; lead queries (strings, identifiers) rotate week by week,
+    so a vault with more leads than one hunt can search covers all of them over a few weeks."""
+    fixed = [q for q in queries if q.get("strength") != "lead"][:limit]
+    leads = [q for q in queries if q.get("strength") == "lead"]
+    slots = min(max(0, limit - len(fixed)), len(leads))
+    if not slots:
+        return fixed, f"{len(fixed)} marker/canary queries"
+    start = (week * slots) % len(leads)
+    window = (leads + leads)[start:start + slots]
+    end = start + slots
+    span = f"{start + 1}–{end}" if end <= len(leads) else f"{start + 1}–{len(leads)} and 1–{end - len(leads)}"
+    return fixed + window, (f"{len(fixed)} marker/canary queries + lead queries {span} "
+                            f"of {len(leads)} (rotates weekly)" if slots < len(leads) else
+                            f"{len(fixed)} marker/canary queries + all {len(leads)} lead queries")
+
+
 def hunt_code(data: dict, token: str, args, log: list) -> tuple[list, list]:
     owners = {o.lower() for o in data["owners"]}
     own_repo = (data.get("repo") or "").lower()
-    queries = data["queries"][: args.max_queries]
+    iso = dt.date.today().isocalendar()
+    queries, plan = plan_queries(data["queries"], args.max_queries, iso[0] * 53 + iso[1])
+    print(f"  {plan}")
+    log.append(f"| Code search plan | {plan} |")
     hits: dict[tuple, dict] = {}
     for i, q in enumerate(queries):
         if i:

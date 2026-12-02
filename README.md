@@ -30,7 +30,7 @@ The agent follows [`AGENTS.md`](AGENTS.md): it confirms the license, runs a dry 
 
 **2. One file, no install**
 ```bash
-curl -fsSLo ~/trapr.py https://raw.githubusercontent.com/jaykrishna316/TrapR/v0.5.3/trapr.py
+curl -fsSLo ~/trapr.py https://raw.githubusercontent.com/jaykrishna316/TrapR/v0.6.0/trapr.py
 cd ~/code/my-project
 python3 ~/trapr.py protect --license MIT --owner "Your Name"
 git diff --stat                     # review, then commit and push
@@ -87,7 +87,7 @@ Pick sources with `--sources code,forks,pypi,npm`.
 [`examples/vaults-repo`](examples/vaults-repo/.github/workflows/trapr-hunt.yml):
 
 ```yaml
-- uses: jaykrishna316/TrapR@v0.5.3
+- uses: jaykrishna316/TrapR@v0.6.0
   with:
     vaults: "vaults/*.trapr-vault.md"
     search-token: ${{ secrets.TRAPR_SEARCH_TOKEN }}   # fine-grained PAT, public read
@@ -144,7 +144,7 @@ locally with `trapr mark` before merging.
 **TrapR protects itself.** The `# build-id: 8113f5bb-…` line at the top of `trapr.py` is TrapR's own marker, and this
 repo runs the same gate. It's a comment: copying TrapR under the MIT license is fine, just keep the attribution.
 
-## Five layers of evidence
+## Six layers of evidence
 
 | Layer | Survives | Grade when it fires |
 |---|---|---|
@@ -153,6 +153,11 @@ repo runs the same gate. It's a comment: copying TrapR under the MIT license is 
 | **Canary constants**: each canary's secret constants, hex or decimal | rewrites that keep the math | 🟠 Strong |
 | **Token winnowing**: MOSS's algorithm over normalized tokens | renamed identifiers, stripped comments/markers, reordering | 🟠 Strong ≥60% · 🟡 Moderate ≥35% |
 | **AST winnowing**: tree shapes in language-neutral classes | `for`↔`while`, `+=`↔`= x +`, reformatting | same as above |
+| **Function matching** (0.6.0): fingerprints of each function and method, ignoring layout | **partial copies**: a few functions pasted into someone else's file, renamed and reformatted | 🟡 Moderate · 🟠 Strong for 2+ functions |
+
+Moderate evidence from two different layers adds up to 🟠 Strong. Function matching skips functions that are mostly
+data (tool schemas, config tables) and fingerprints shared by many of your own functions, because those look alike in
+every project.
 
 **Make the canaries load-bearing.** `protect` prints an import and a real use for each (a rollout check, an avatar colour, a worker pick, an ETag). Wire them in, so a copier can't delete them without breaking their code, and has to find and rewrite every one.
 
@@ -178,7 +183,30 @@ Retested on 2026-11-08 with v0.4.1, on fresh clones of Neo (`main`, 283 files pr
 | **Timestamp, live:** Neo's commitment submitted to OpenTimestamps | Accepted by all 4 public calendars |
 | **Merge gate, live** on a throwaway GitHub repo: `main` requires a green `trapr-gate`, then a pull request adds an unmarked file | The check failed and named the file; the private sync marked the branch with a 3-line comment-only commit; the check passed. **34 seconds, nobody touched anything.** The key never left the private vaults repo |
 
-Test suites: `python3 tests/test_trapr.py` (50 checks), `python3 tests/test_similarity.py` (cross-language) and `python3 tests/test_constants.py` (canary-constant false positives). The main suite covers mocked GitHub search and forks, malicious archives,
+### Accuracy benchmark
+
+`python3 tests/benchmark.py` protects 14 Python standard-library modules as "your project", disguises every file the
+way a copier would, and scans 58 unrelated modules that must never be flagged. It runs offline in CI on every push,
+and the build fails if accuracy drops below the recorded floor.
+
+| Copier did this | Caught before 0.6.0 | Caught in 0.6.0 |
+|---|---|---|
+| Stripped markers, comments and docstrings | 100% | 100% |
+| Renamed every name and reformatted | 100% | 100% |
+| Renamed and reordered every definition | 100% | 100% |
+| Pasted about a third of the functions, renamed, into another module | 29% | **71%** |
+| Pasted one function, renamed, into another module | 50% | **100%** |
+| **Unrelated code flagged** | 0 of 58 | **0 of 58** |
+
+On real code, the function layer was also checked against **4,700+ files from 23 unrelated open-source projects**
+(Python, JavaScript and Java, including other rate limiters and circuit breakers), with Neo and Braxis as the
+protected projects and against each other: **no false positives**. Five of those projects were held out until the
+settings were final. With renamed, reformatted Neo functions pasted into those projects' files, three functions were
+caught 83% of the time and a single function about half the time; very short functions stay below the evidence floor.
+
+Test suites: `python3 tests/test_trapr.py` (50 checks), `python3 tests/test_similarity.py` (cross-language),
+`python3 tests/test_constants.py` (canary-constant false positives) and `python3 tests/test_units.py` (function
+matching). The main suite covers mocked GitHub search and forks, malicious archives,
 three model-API wire formats, a timestamp proof parsed by the official OpenTimestamps library, and all 1,152 canary
 kind × style combinations. CI runs it on Python 3.10–3.14, with and without tree-sitter, and passes on all 10 jobs.
 
@@ -232,13 +260,16 @@ See [SECURITY.md](SECURITY.md) for the full threat model.
 
 - **Markers are visible.** A careful copier strips them, which is why the canary and structural layers exist.
 - **A full reimplementation of non-canary code can get below the threshold.** Structural matching catches lazy and medium-effort disguise. The canary catches anything short of replacing the algorithm.
+- **Very short copied functions aren't evidence.** A function needs enough distinctive code to tell it apart from
+  coincidence; one copied single function is caught about half the time on real code. Vaults made before 0.6.0 gain
+  function matching after `trapr refresh` (the private sync adds it on its next run).
 - **GitHub code search only finds strings.** If a copier strips markers, renames everything, and drops the canary, `hunt` won't surface them. Run `verify` on suspects you find another way (forks, similar names, PyPI/npm).
 - **Lead queries** (distinctive strings and identifiers) also match legitimate users of your project. They are leads, not evidence.
 - **Model probes only catch memorization or live retrieval.** A model trained on your repo but unable to recite the
   canary passes. That's the expected outcome for most models and one repo; nothing today can prove that case.
 - **Model probes have run live against Ollama, but not yet against cloud APIs.** Please report problems.
 - **`similarity` misses short ports** that share only one or two distinctive literals. It's precision-first on purpose.
-- **The vault is large** (about 260 KB for Braxis and 790 KB for Neo) because it carries fingerprints. Agents are told to read only the first few hundred lines.
+- **The vault is large** (about 290 KB for Braxis and 910 KB for Neo with function matching) because it carries fingerprints. Agents are told to read only the first few hundred lines.
 - **Lose the vault and you lose the proof.** Back it up. With `--force`, `protect` makes a new key and the old markers become unprovable.
 - **MIT/Apache permit copying.** You're detecting missing attribution. This is evidence gathering, not legal advice.
 
@@ -260,7 +291,8 @@ What TrapR adds is the **maintainer-side workflow**: one command to plant everyt
 - A cross-project vault index for one-command hunts across all your repos
 - **Coming soon:** an MCP server, so AI agents can run `verify`, `similarity` and `hunt` as tools
 - The merge gate as its own Marketplace Action (the hunt Action is [already listed](https://github.com/marketplace/actions/trapr-hunt))
-- Function-level similarity, to catch short ports the current rules miss
+- Function-level matching for the cross-language `similarity` command (verify and hunt have it since 0.6.0)
+- More places to hunt: grep.app and Sourcegraph public search, GitLab, Bitbucket
 
 ## Contributing
 
