@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.7.0 (2026-11-25)
+
+- **MCP server:** `trapr mcp` serves TrapR to AI agents (Claude Code, Claude Desktop, Cursor and others) over the
+  Model Context Protocol, using only the standard library. Four read-only tools: `trapr_list_vaults`,
+  `trapr_verify`, `trapr_similarity` and a bounded `trapr_hunt`.
+- Supports the current protocol (2026-07-28: per-request `_meta`, `server/discover`) and older clients that start
+  with `initialize` (2024-11-05 to 2025-11-25). Tested with the official MCP Inspector.
+- **Safety:** agents can use only the vaults you configure, by project name; results never contain the vault key;
+  nothing is written to disk; suspect code runs only in the sanitized harness; third-party paths and names are
+  labelled as untrusted data. Everything else TrapR prints, including `git clone`, goes to stderr so it can't
+  corrupt the protocol stream.
+- **One-click install in Claude Desktop:** every release now attaches `trapr-mcp.mcpb`, a 100 KB bundle (TrapR plus
+  a manifest, no dependencies). Claude Desktop asks for your vault files and an optional GitHub token, and stores the
+  token securely. Built deterministically by `mcp/build_bundle.py` and checked with the official `mcpb validate`.
+- **Listed in the official MCP Registry** as `io.github.jaykrishna316/trapr`. The release workflow publishes it with
+  the repository's own GitHub identity, so no one else can publish under that name, and it checks the released
+  bundle against the SHA-256 in `server.json` before publishing.
+- `glama.json` names the maintainer for the Glama directory.
+- New test suite: `tests/test_mcp.py` (23 checks, both protocol eras, same-named projects, the bundle's token
+  placeholder), run in CI.
+
 ## 0.6.0 (2026-11-24)
 
 - **Function matching, a sixth layer of evidence.** `verify` and `hunt` now fingerprint every function and method
