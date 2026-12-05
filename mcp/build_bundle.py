@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 Jayakrishna Ichapurapu
+# build-id: 8113f5bb-42225169
 """
 Build the TrapR MCP bundle (trapr-mcp.mcpb) and the MCP Registry entry (server.json) for one release.
 

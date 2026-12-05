@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 Jayakrishna Ichapurapu
+# build-id: 8113f5bb-89012f2a
 """
 Function-level ("unit") layer: partial copies are caught, look-alike boilerplate is not.
 

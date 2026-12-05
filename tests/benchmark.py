@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 Jayakrishna Ichapurapu
+# build-id: 8113f5bb-26b54d81
 """
 Accuracy benchmark: how often does TrapR catch disguised copies, and how often does it flag unrelated code?
 

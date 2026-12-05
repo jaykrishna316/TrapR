@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 Jayakrishna Ichapurapu
+# build-id: 8113f5bb-762c4626
 """
 `trapr mcp`: protocol behaviour (legacy initialize and modern per-request _meta), the four tools, and safety rules
 (no secret in any output, every stdout line is a JSON-RPC message, only configured vaults).
