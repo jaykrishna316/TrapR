@@ -23,6 +23,26 @@ Mapmakers used to draw fake "trap streets", roads that don't exist, to prove whe
 
 Pick whichever way suits you. The tool always runs from **outside** your repo, so nothing of it stays behind.
 
+**0. From your private vaults repo, with nothing to download**
+
+Run the **TrapR protect** action from a private repo you own. It makes the secret key on GitHub's runner, commits
+the vault to your private repo, and opens a pull request with the markers and canaries on the repo you protect.
+TrapR never sees or stores your key.
+
+```yaml
+- uses: actions/checkout@v7
+- uses: jaykrishna316/TrapR/protect@v0.8.0
+  with:
+    repo: you/your-project
+    license: MIT
+    copyright-owner: "Your Name"
+    push-token: ${{ secrets.TRAPR_PUSH_TOKEN }}   # fine-grained: Contents + Pull requests, read and write
+```
+
+Copy [`examples/vaults-repo/.github/workflows/trapr-protect.yml`](examples/vaults-repo/.github/workflows/trapr-protect.yml)
+into your private vaults repo and run it from the Actions tab, once per project. The action refuses to run in a public
+repo, and refuses a repo that's already protected.
+
 **1. Ask your AI coding agent** (Claude Code, Codex, Cursor, Devin…)
 > Set up TrapR on this repo using github.com/jaykrishna316/TrapR
 
@@ -336,7 +356,7 @@ What TrapR adds is the **maintainer-side workflow**: one command to plant everyt
 - More canary types (string normalizers, checksums) and TypeScript behavior verification
 - A cross-project vault index for one-command hunts across all your repos
 - MCP tools that change files (`mark`, `refresh`), behind an explicit confirmation
-- The merge gate as its own Marketplace Action (the hunt Action is [already listed](https://github.com/marketplace/actions/trapr-hunt))
+- The merge gate and the sync as Actions too, so a vaults repo needs no copy of `trapr.py` (protect and hunt are done)
 - Function-level matching for the cross-language `similarity` command (verify and hunt have it since 0.6.0)
 - More places to hunt: grep.app and Sourcegraph public search, GitLab, Bitbucket
 

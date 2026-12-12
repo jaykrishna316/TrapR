@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **TrapR protect action** (`uses: jaykrishna316/TrapR/protect@<version>`). Protect a repository from your own
+  private vaults repo with nothing to download: the action makes the key on GitHub's runner, commits the vault to
+  your private repo first, then opens a pull request with markers and canaries on the protected repo. It refuses to
+  run in a public repo, refuses a repo that already carries markers or already has a vault, never prints the key,
+  and checks that no vault file ended up in the protected repo before pushing.
+- Example workflow: `examples/vaults-repo/.github/workflows/trapr-protect.yml`.
+- New test suite: `tests/test_protect.py` (15 checks against local bare repos), run in CI.
+
 ## 0.7.0 (2026-11-25)
 
 - **MCP server:** `trapr mcp` serves TrapR to AI agents (Claude Code, Claude Desktop, Cursor and others) over the
