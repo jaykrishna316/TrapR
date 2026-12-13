@@ -297,8 +297,8 @@ protected projects and against each other: **no false positives**. Five of those
 settings were final. With renamed, reformatted Neo functions pasted into those projects' files, three functions were
 caught 83% of the time and a single function about half the time; very short functions stay below the evidence floor.
 
-Since 1.0.0 the benchmark also protects 8 small modules (a constants table, short helpers) against all 451 other
-standard-library modules, and npm's own JavaScript against 109 unrelated npm files: every disguised copy caught, no
+Since 1.0.0 the benchmark also protects 8 small modules (a constants table, short helpers) against every other
+standard-library module (451 on Python 3.13), and npm's own JavaScript against 109 unrelated npm files: every disguised copy caught, no
 false positives.
 
 Test suites: `python3 tests/test_trapr.py` (53 checks), `python3 tests/test_similarity.py` (cross-language),

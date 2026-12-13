@@ -54,7 +54,8 @@ NEGATIVES = ["argparse", "csv", "gettext", "glob", "gzip", "hmac", "imaplib", "i
              "socket", "socketserver", "stat", "string", "stringprep", "struct", "subprocess", "symtable",
              "tabnanny", "tarfile", "tempfile", "threading", "timeit", "token", "tokenize", "trace", "traceback",
              "tracemalloc", "types", "uuid", "wave", "weakref", "zipapp"]
-SMALL = ["token", "bisect", "stat", "opcode", "abc", "codeop", "nturl2path", "numbers"]
+# nturl2path isn't here: from Python 3.14.10 its code also lives in urllib.request, so the two really share code.
+SMALL = ["token", "bisect", "stat", "opcode", "abc", "codeop", "colorsys", "numbers"]
 JS_ORIGINALS = ["audit", "cache", "config", "diff", "doctor", "outdated", "profile", "publish"]
 DISGUISES = ["stripped", "renamed", "reordered", "partial", "single"]
 FLOOR = HERE / "tests" / "benchmark_floor.json"

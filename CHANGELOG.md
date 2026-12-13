@@ -45,8 +45,9 @@ The nine changes from the November review, for accuracy, workflow and adaptabili
 - **TypeScript canaries are checked** (Node 22.6+ strips the types; no compiler), and JavaScript canaries are checked
   without tree-sitter, from top-level functions and arrow functions only. JavaScript and TypeScript run under Node's
   permission model where available. The benchmark adds npm's own JavaScript (8 originals, 109 unrelated files) and
-  8 small Python modules against all 451 others: no false positives. Go, Java, Rust and C# canaries are still caught by
-  their constants only; running them safely needs a sandboxed toolchain per language, which is left for later.
+  8 small Python modules against every other standard-library module (451 on Python 3.13): no false positives.
+  Go, Java, Rust and C# canaries are still caught by their constants only; running them safely needs a sandboxed
+  toolchain per language, which is left for later.
 - **Pluggable sources.** Hunt sources live in a registry; a plugin file adds one with `trapr.register_source(name, fn)`
   (`--source-plugin FILE`). A source that fails is reported and the others still run. New built-in source: `crates`
   (crates.io), not searched by default.
