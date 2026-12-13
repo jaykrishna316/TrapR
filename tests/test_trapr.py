@@ -375,6 +375,8 @@ def main() -> int:
          and "github.event_name == 'push'" in gate),
         ("refresh: same key, new file marked", data2["ptag"] == data["ptag"]
          and "myproj/new_module.py" in data2["files"] and data2["files"]["myproj/new_module.py"]["marked"]),
+        ("the vault and its backup are owner-only (mode 600)", os.name == "nt" or all(
+            (f.stat().st_mode & 0o777) == 0o600 for f in (vault, vault.with_suffix(".md.bak")))),
     ]
     # hunt against a mocked GitHub API: one copier repo, plus the owner's own repo (must be skipped)
     import json as _json

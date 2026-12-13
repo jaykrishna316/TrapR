@@ -81,13 +81,14 @@ function encodes(k, n) {{ return new TextEncoder().encode("é€😀" + k).lengt
     checks.append(("JS: no file was written", not jflag.exists()))
     for fn in jnames[1:]:
         checks.append((f"JS blocked: {fn}", fn not in jout))
-    pj = ts.canary_params(secret, "stable_bucket", "bucket")
-    jc, jn = ts.harness(ts.canary_render("js", "stable_bucket", pj), ".js")
-    checks.append(("JS: a canary copy still matches all 6 probes",
-                   ts.run_harness(jc, jn, "js", pj["probes"]).get("stable_bucket") == pj["expected"]))
+    if ts.HAVE_TS:               # 0.7 finds JavaScript functions with tree-sitter only
+        pj = ts.canary_params(secret, "stable_bucket", "bucket")
+        jc, jn = ts.harness(ts.canary_render("js", "stable_bucket", pj), ".js")
+        checks.append(("JS: a canary copy still matches all 6 probes",
+                       ts.run_harness(jc, jn, "js", pj["probes"]).get("stable_bucket") == pj["expected"]))
     saved = ts._NODE_FLAG
     ts._NODE_FLAG = []           # a Node with no permission model: suspect code must not run at all
-    checks.append(("JS: nothing runs when Node can't sandbox", ts.run_harness(jc, jn, "js", pj["probes"]) == {}))
+    checks.append(("JS: nothing runs when Node can't sandbox", ts.run_harness(jsrc, ["good"], "js", ["alpha"]) == {}))
     ts._NODE_FLAG = saved
 else:
     print("(Node 20+ not found: JavaScript sandbox checks skipped)")

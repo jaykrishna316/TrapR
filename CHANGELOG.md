@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.7.1 (unreleased)
+
+Security fixes for the code TrapR runs. `hunt`, `verify` and the MCP `trapr_verify` tool run functions from suspect
+files to check canary behavior, and in 0.7.0 that code was not contained: a copied file could read and write files
+or start processes on the machine running TrapR. Upgrade if you run any of them on code you don't trust.
+
+- Suspect Python now runs with an audit hook and resource limits that refuse file access, new processes and threads,
+  sockets, native code and new imports, on top of the separate process and empty environment.
+- Suspect JavaScript now runs in an empty V8 context inside Node's permission sandbox, with no `process`, `require`,
+  `fetch`, `eval` or imports. On a Node.js without the permission model (older than 20), TrapR no longer runs it: it
+  warns once and skips the canary behavior checks for those files. Markers, canary constants and fingerprints still
+  count.
+- Vaults and their `.md.bak` backups, which hold the signing key, are now created owner-only (mode 600), and an older
+  vault is made owner-only the next time TrapR writes it.
+- New test suite: `tests/test_sandbox.py`, in CI and the release workflow.
+
 ## 0.7.0 (2026-11-25)
 
 - **MCP server:** `trapr mcp` serves TrapR to AI agents (Claude Code, Claude Desktop, Cursor and others) over the

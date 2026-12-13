@@ -50,7 +50,7 @@ import urllib.request
 from collections import Counter
 from pathlib import Path
 
-VERSION = "0.7.0"
+VERSION = "0.7.1"
 
 try:
     from tree_sitter_language_pack import get_parser as _ts_parser
@@ -1064,6 +1064,30 @@ Write a report with this structure:
 """
 
 
+def write_private(path: Path, text: str) -> None:
+    """Write a file only its owner can read. A new file is made with mode 600, so it is never readable by
+    others, even for a moment; an existing one is set to 600 before it is rewritten."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        try:
+            os.fchmod(fd, 0o600)
+        except (OSError, AttributeError):  # Windows has no fchmod and no Unix modes
+            pass
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            fd = None
+            f.write(text)
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def backup_vault(vault: Path) -> Path:
+    """Copy the vault to <vault>.md.bak, kept as private as the vault itself."""
+    bak = vault.with_suffix(".md.bak")
+    write_private(bak, vault.read_text(encoding="utf-8"))
+    return bak
+
+
 def write_vault(path: Path, data: dict) -> None:
     created = data["created"][:10]
     repo = data.get("repo") or data["name"]
@@ -1123,7 +1147,7 @@ def write_vault(path: Path, data: dict) -> None:
     L += ["", "## 📦 Machine data", "",
           "Fingerprints, markers, canary specs and the secret key, compressed. Read by `trapr.py`; do not edit.", "",
           f"```{DATA_FENCE}", encode_data(serializable(data)), "```", ""]
-    path.write_text("\n".join(L), encoding="utf-8")
+    write_private(path, "\n".join(L))
 
 
 def serializable(data: dict) -> dict:
@@ -1416,7 +1440,7 @@ def cmd_refresh(args):
     data["own_packages"] = own_package_names(root)
     data["queries"] = build_queries(data)
     data["refreshed"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
-    shutil.copy(vault, vault.with_suffix(".md.bak"))
+    backup_vault(vault)
     write_vault(vault, data)
     print(f"Refreshed {vault.name}: {len(data['files'])} files fingerprinted, {added} newly marked. "
           f"Backup at {vault.with_suffix('.md.bak').name}.")
@@ -1461,7 +1485,7 @@ def cmd_mark(args):
         if spdx and spdx.get("owner"):
             data.setdefault("spdx_owner", spdx["owner"])
         data["refreshed"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
-        shutil.copy(vault, vault.with_suffix(".md.bak"))
+        backup_vault(vault)
         write_vault(vault, data)
     print(f"Marked {marked} file(s) in {root.name}; vault {vault.name}: {len(new)} new file(s), "
           f"{updated} updated.")
