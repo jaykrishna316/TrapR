@@ -14,6 +14,9 @@ or start processes on the machine running TrapR. Upgrade if you run any of them 
   count.
 - Vaults and their `.md.bak` backups, which hold the signing key, are now created owner-only (mode 600), and an older
   vault is made owner-only the next time TrapR writes it.
+- `tree-sitter-language-pack` 2.0 dropped the `get_parser` function TrapR uses, so with it installed TrapR quietly ran
+  without AST fingerprints. The `ast` extra now asks for a version below 2, and the hunt action installs exact
+  versions.
 - New test suite: `tests/test_sandbox.py`, in CI and the release workflow.
 
 ## 0.7.0 (2026-11-25)
