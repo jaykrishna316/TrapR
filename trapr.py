@@ -726,24 +726,63 @@ for name in d["names"]:
         pass
 '''
 _JS_RUNNER = r'''
+// Suspect code runs in a fresh V8 context that holds nothing of Node's: no process, require, fetch, timers or
+// Buffer, no eval or new Function, no dynamic import(). Only strings go in and only a JSON string comes out, so
+// the suspect never touches an object from this script. Node's permission model is the outer layer (no files,
+// processes, workers or native addons); this context is what keeps the network out of reach.
+const vm = require("node:vm");
+const IDENT = /^[A-Za-z_$][\w$]*$/;
+// What hash code commonly reaches for outside the language itself, written in plain JS inside the context
+// (handing in Node's own objects would hand the suspect a way back out).
+const PRELUDE = `(function () {
+  const utf8 = s => { s = String(s); const out = [];
+    for (let i = 0; i < s.length; i++) { let c = s.charCodeAt(i);
+      if (c >= 0xd800 && c < 0xdc00 && i + 1 < s.length) { const d = s.charCodeAt(i + 1);
+        if (d >= 0xdc00 && d < 0xe000) { c = 0x10000 + ((c - 0xd800) << 10) + (d - 0xdc00); i++; } }
+      if (c < 0x80) out.push(c);
+      else if (c < 0x800) out.push(0xc0 | c >> 6, 0x80 | c & 63);
+      else if (c < 0x10000) out.push(0xe0 | c >> 12, 0x80 | c >> 6 & 63, 0x80 | c & 63);
+      else out.push(0xf0 | c >> 18, 0x80 | c >> 12 & 63, 0x80 | c >> 6 & 63, 0x80 | c & 63); }
+    return new Uint8Array(out); };
+  globalThis.TextEncoder = class TextEncoder { get encoding() { return "utf-8"; } encode(s = "") { return utf8(s); } };
+  globalThis.Buffer = { from: (x) => typeof x === "string" ? utf8(x) : Uint8Array.from(x),
+                        byteLength: (x) => utf8(x).length };
+})();`;
+const BODY = `(function () {
+  const d = JSON.parse(globalThis.__trapr_in);
+  const parts = d.name.split(".");
+  let fn, self;
+  if (parts.length === 1) {
+    fn = (function () { %SRC%
+;return %NAME%; })();
+  } else {   // a method: call it on a bare instance (no constructor), or as a static
+    const C = (function () { %SRC%
+;return %NAME%; })();
+    self = Object.create(C.prototype);
+    fn = C.prototype[parts[1]] || C[parts[1]];
+    if (fn === C[parts[1]]) self = C;
+  }
+  const res = d.probes.map(k => { const v = fn.call(self, k, d.mod);
+    if (typeof v !== "number" && typeof v !== "bigint") throw 0;
+    const n = Number(v); if (!Number.isFinite(n)) throw 0; return n; });
+  return JSON.stringify(res);
+})()`;
 let data = "";
 process.stdin.on("data", c => data += c).on("end", () => {
-  const d = JSON.parse(data), out = {};
+  const d = JSON.parse(data);
   for (const name of d.names) {
     try {
       const parts = name.split(".");
-      let fn, self = undefined;
-      if (parts.length === 1) {
-        fn = new Function(d.src + `\n;return ${parts[0]};`)();
-      } else {   // a method: call it on a bare instance (no constructor), or as a static
-        const C = new Function(d.src + `\n;return ${parts[0]};`)();
-        self = Object.create(C.prototype);
-        fn = C.prototype[parts[1]] || C[parts[1]];
-        if (fn === C[parts[1]]) self = C;
-      }
-      const res = d.probes.map(k => { const v = fn.call(self, k, d.mod);
-        if (typeof v !== "number" && typeof v !== "bigint") throw 0; return Number(v); });
-      process.stdout.write(JSON.stringify({[name]: res}) + "\n");
+      if (parts.length > 2 || !parts.every(p => IDENT.test(p))) continue;
+      const ctx = vm.createContext(Object.create(null), {codeGeneration: {strings: false, wasm: false}});
+      vm.runInContext(PRELUDE, ctx, {timeout: 1000});
+      ctx.__trapr_in = JSON.stringify({name, probes: d.probes, mod: d.mod});
+      const code = BODY.split("%NAME%").join(parts[0]).split("%SRC%").join(d.src);
+      const res = vm.runInContext(code, ctx, {timeout: 2000, breakOnSigint: false});
+      if (typeof res !== "string") continue;
+      const got = JSON.parse(res);
+      if (Array.isArray(got) && got.every(n => typeof n === "number" && Number.isFinite(n)))
+        process.stdout.write(JSON.stringify({[name]: got}) + "\n");
     } catch (e) {}
   }
 });
@@ -768,6 +807,35 @@ def canary_behavior(src: str, names: list[str], lang: str, canaries: dict) -> li
     return out
 
 
+_NODE_FLAG: list[str] | None = None
+
+
+def node_sandbox_flags(script: Path) -> list[str]:
+    global _NODE_FLAG
+    if _NODE_FLAG is None:
+        _NODE_FLAG = []
+        for flag in ("--permission", "--experimental-permission"):
+            try:
+                if subprocess.run(["node", flag, "-e", "0"], capture_output=True, timeout=10).returncode == 0:
+                    _NODE_FLAG = [flag]
+                    break
+            except Exception:
+                break
+    return [*_NODE_FLAG, f"--allow-fs-read={script}"] if _NODE_FLAG else []
+
+
+_NODE_WARNED = False
+
+
+def _warn_no_node_sandbox() -> None:
+    global _NODE_WARNED
+    if not _NODE_WARNED:
+        _NODE_WARNED = True
+        print("⚠️  This Node.js can't sandbox code (TrapR needs Node 20 or newer), so suspect JavaScript "
+              "isn't run: canary behavior checks for those files are skipped. Markers, canary constants "
+              "and fingerprints still count.", file=sys.stderr, flush=True)
+
+
 def run_harness(src: str, names: list[str], lang: str, probes: list[str], timeout: float = 20) -> dict:
     if not names:
         return {}
@@ -777,7 +845,13 @@ def run_harness(src: str, names: list[str], lang: str, probes: list[str], timeou
             cmd = [sys.executable, "-I", "-c", _PY_RUNNER]
         elif lang == "js" and shutil.which("node"):
             (Path(tmp) / "run.cjs").write_text(_JS_RUNNER)
-            cmd = ["node", str(Path(tmp) / "run.cjs")]
+            # Node's permission model: the suspect code can read nothing but the runner and can't write files,
+            # start processes or load native addons. Without it (Node older than 20) suspect code isn't run at all.
+            flags = node_sandbox_flags(Path(tmp) / "run.cjs")
+            if not flags:
+                _warn_no_node_sandbox()
+                return {}
+            cmd = ["node", *flags, str(Path(tmp) / "run.cjs")]
         else:
             return {}
         try:
