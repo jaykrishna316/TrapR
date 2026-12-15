@@ -564,13 +564,32 @@ def _sig_start(masked: str, i: int) -> int:
     return 0
 
 
+_PY_DEF = re.compile(r"^([ \t]*)(?:async[ \t]+)?def[ \t]+\w+")
+
+
+def _py_units_by_indent(text: str) -> list[str]:
+    """Python that this interpreter can't parse (Python 2, syntax newer than ours, a stray error) still has
+    functions: a def line and the lines indented under it."""
+    lines = text.expandtabs(8).splitlines()
+    out = []
+    for i, line in enumerate(lines):
+        m = _PY_DEF.match(line)
+        if not m:
+            continue
+        ind, j = len(m.group(1)), i + 1
+        while j < len(lines) and (not lines[j].strip() or len(lines[j]) - len(lines[j].lstrip()) > ind):
+            j += 1
+        out.append("\n".join(lines[i:j]).rstrip())
+    return out
+
+
 def code_units(text: str, ext: str) -> list[str]:
     """Source of every function or method: Python via ast, brace languages by matching braces."""
     if ext == ".py":
         try:
             tree = _py_parse(text)
-        except (SyntaxError, ValueError):
-            return []
+        except (SyntaxError, ValueError, RecursionError):
+            return _py_units_by_indent(text)
         return [seg for n in pyast.walk(tree) if isinstance(n, (pyast.FunctionDef, pyast.AsyncFunctionDef))
                 if (seg := pyast.get_source_segment(text, n))]
     if ext == ".rb":
@@ -626,15 +645,22 @@ def unit_tokens(text: str, ext: str) -> list[str]:
     return [t for t in normalize(text, ext) if t not in UNIT_DROP]
 
 
-UNIT_DATA = {"S", "N", "{", "}", "[", "]", "(", ")", ",", ":", ";", "="}
-UNIT_MAX_DATA = 0.6   # functions that are mostly literals (tool schemas, config tables) look alike everywhere
+UNIT_PUNCT = {"{", "}", "[", "]", "(", ")", ",", ":", ";", "="}
+UNIT_MAX_DATA = 0.5   # functions that are mostly literals (tool schemas, config tables) look alike everywhere
+
+
+def _mostly_data(raw: list[str]) -> bool:
+    """A function whose words are mostly string and number literals: a tool schema or a config table. Counted
+    over words, not punctuation: C and Go code is half brackets and semicolons and still code."""
+    words = [t for t in raw if t not in UNIT_PUNCT]
+    return not words or sum(t in ("S", "N") for t in words) / len(words) > UNIT_MAX_DATA
 
 
 def unit_fingerprints(text: str, ext: str) -> list[set[int]]:
     out = []
     for seg in code_units(text, ext):
         raw = normalize(seg, ext)
-        if not raw or sum(t in UNIT_DATA for t in raw) / len(raw) > UNIT_MAX_DATA:
+        if not raw or _mostly_data(raw):
             continue
         u = winnow([t for t in raw if t not in UNIT_DROP], UNIT_K, 6)
         if len(u) >= UNIT_MIN_FP:
@@ -646,7 +672,7 @@ def short_fingerprints(text: str, ext: str) -> list[set[int]]:
     out = []
     for seg in code_units(text, ext):
         raw = normalize(seg, ext)
-        if not raw or sum(t in UNIT_DATA for t in raw) / len(raw) > UNIT_MAX_DATA:
+        if not raw or _mostly_data(raw):
             continue
         toks = [t for t in raw if t not in UNIT_DROP]
         if SHORT_TOKENS[0] <= len(toks) <= SHORT_TOKENS[1]:

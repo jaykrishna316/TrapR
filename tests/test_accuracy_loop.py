@@ -329,6 +329,45 @@ BIGP = "package other\n\nvar parts = []string{\n" + "\n".join(f'\t"{l.strip()}",
 bv = vault({"cli/big.go": BIGF, **GOFILL})
 check("templates: a whole copied script is strong", grade(BIGP, ".go", bv) == "strong", grade(BIGP, ".go", bv))
 
+# 12. small C functions are code, not data: brackets and semicolons don't make a config table
+CMAIN = """void main () {
+    int i, p, index, arr [40];
+    for (i = 2; index = 0, i <= 40; i++, index++) {
+        p = prime (i);
+        if (p == 1)
+            arr[index] = i;
+        else
+            arr[index] = 0;
+        printf ("%d\\n", arr [index]);
+    }
+}
+"""
+CREN = CMAIN.replace("int i, p,", "int k, r,").replace("(i = 2", "(k = 2").replace("i <= 40; i++", "k <= 40; k++") \
+    .replace("p = prime (i)", "r = prime (k)").replace("(p == 1)", "(r == 1)").replace("= i;", "= k;")
+check("data: a small C function is fingerprinted", bool(ts.short_fingerprints(CMAIN, ".c")))
+check("data: a config table still is not",
+      not ts.short_fingerprints('cfg_t t[] = { {"alpha", 1, "a"}, {"beta", 2, "b"}, {"gamma", 3, "c"}, {"delta", 4, "d"},'
+                                ' {"eps", 5, "e"}, {"zeta", 6, "f"}, {"eta", 7, "g"}, {"theta", 8, "h"} };\n'
+                                'int f() { return g("one", "two", "three", "four", "five", "six", "seven", 1, 2, 3, 4); }\n', ".c"))
+cv = vault({"src/primes.c": CMAIN})
+check("data: a renamed copy of a small C function is found", grade(CREN, ".c", cv) != "none", grade(CREN, ".c", cv))
+
+# 13. Python this interpreter can't parse (Python 2, newer syntax) still has functions
+PY2 = """def tally(rows, key):
+    totals = {}
+    for row in rows:
+        k = row[key]
+        if k not in totals:
+            totals[k] = 0
+        totals[k] = totals[k] + row['amount']
+    print 'rows', len(rows)
+    return sorted(totals.items(), key=lambda kv: -kv[1])
+"""
+check("python: functions of a file that won't parse are found", len(ts.code_units(PY2, ".py")) == 1)
+pv = vault({"legacy/report.py": PY2})
+PY2C = PY2.replace("tally", "summarize").replace("totals", "acc").replace("row", "rec")
+check("python: a renamed copy of an unparseable function is found", grade(PY2C, ".py", pv) != "none", grade(PY2C, ".py", pv))
+
 n = sum(RESULTS)
 print(f"\n{n}/{len(RESULTS)} passed")
 sys.exit(0 if n == len(RESULTS) else 1)

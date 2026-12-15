@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+**Accuracy loop, round 10**
+- **Small C and Go functions are code, not data.** A function counted as a config table when 60% of its tokens
+  were literals or punctuation, and ordinary C is mostly brackets and semicolons, so small C functions got no
+  function fingerprints. The share is now counted over words only: a function whose words are mostly strings and
+  numbers is data. More renamed or lightly edited C copies are found; no new leads on 11,284 unrelated files.
+- **Python that this interpreter can't parse still has functions** (Python 2, syntax newer than the running Python):
+  each `def` and the lines indented under it.
+
 ## 2.0.1 (2026-12-15)
 
 Fixes from an independent end-to-end test of 2.0.0 (real code, AI rewrites, ports, and a live template run), then
