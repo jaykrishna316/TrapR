@@ -8,7 +8,7 @@
   with the same chance test. More renamed or lightly edited short copies are found in C, C#, Java and Python, and
   BigCloneBench very strongly similar pairs 31% to 42%. Still a lead, never Strong alone;
   the same 7 of 11,284 unrelated files flagged, 2 of 6,000 BigCloneBench unrelated pairs, semantic rewrites unchanged.
-- **No SyntaxWarning noise.** Scanning someone else's Python with invalid escapes (`"\\d"`) printed Python's warnings
+- **No SyntaxWarning noise.** Scanning someone else's Python with invalid escapes (`"\d"`) printed Python's warnings
   to the terminal; every parse is now quiet.
 
 **Accuracy loop, round 10**
