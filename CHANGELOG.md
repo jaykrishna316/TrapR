@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+**Accuracy loop, round 11**
+- **Short functions edited in two or three places are still a lead.** A short function (40 to 160 tokens) had to keep
+  70% of its 8-token sequences; a cast added and a size changed was enough to fall under that. The bar is now 60%,
+  with the same chance test. More renamed or lightly edited short copies are found in C, C#, Java and Python, and
+  BigCloneBench very strongly similar pairs 31% to 42%. Still a lead, never Strong alone;
+  the same 7 of 11,284 unrelated files flagged, 2 of 6,000 BigCloneBench unrelated pairs, semantic rewrites unchanged.
+- **No SyntaxWarning noise.** Scanning someone else's Python with invalid escapes (`"\d"`) printed Python's warnings
+  to the terminal; every parse is now quiet.
+- **ModelScope: a checksum canary no longer matches an unrelated checksum.** At a power-of-two bucket count below
+  2^16 (16, 256, 65536) a checksum canary's output is only its running sum, which takes too few values to count as a
+  full match: two checksums with unrelated constants agreed on all 12 probes about once in 2,000 pairs, so a probe
+  run could mark the memorizer's reply as matching the decoy, or another checksum as matching a canary. Those bucket
+  counts are no longer compared for checksum canaries; the canary itself still matches at every other count.
+
+**Accuracy loop, round 10**
+- **Small C and Go functions are code, not data.** A function counted as a config table when 60% of its tokens
+  were literals or punctuation, and ordinary C is mostly brackets and semicolons, so small C functions got no
+  function fingerprints. The share is now counted over words only: a function whose words are mostly strings and
+  numbers is data. More renamed or lightly edited C copies are found; no new leads on 11,284 unrelated files.
+- **Python that this interpreter can't parse still has functions** (Python 2, syntax newer than the running Python):
+  each `def` and the lines indented under it.
+
 ## 2.0.1 (2026-12-15)
 
 Fixes from an independent end-to-end test of 2.0.0 (real code, AI rewrites, ports, and a live template run), then

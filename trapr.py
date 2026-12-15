@@ -153,7 +153,7 @@ def _generated_header(text: str) -> bool:
 
 def _py_declarations_only(text: str) -> bool:
     try:
-        tree = pyast.parse(text)
+        tree = _py_parse(text)
     except Exception:
         return False
     for n in tree.body:
@@ -533,7 +533,7 @@ UNIT_STRONG = 16      # ... and for Strong (needs 2+ functions; none of 11,300 u
 SHORT_K = 8           # short functions also keep every 8-token sequence: a small edit spoils fewer of them
 SHORT_TOKENS = (40, 160)   # function size (tokens) that gets them; longer ones have enough 12-token fingerprints
 SHORT_DISTINCT = 0.8  # share of a short function's sequences that must be distinct (not a repeated line pattern)
-SHORT_CONTAIN = 0.7   # share of those sequences a rewritten short function keeps (GPTCloneBench: 90%+ of copies)
+SHORT_CONTAIN = 0.6   # share of those sequences a rewritten short function keeps; the chance test still guards (round 11)
 UNIT_RATE_MIN = 200   # other functions' fingerprints needed to estimate a suspect's chance rate
 UNIT_WHOLE = 0.7      # a small function found (nearly) whole counts on its own, like BigCloneEval's 6-line clones
 UNIT_WHOLE_MIN = 7    # ... if it has this many fingerprints (about 40 tokens); shorter ones are everyday idioms
@@ -564,13 +564,32 @@ def _sig_start(masked: str, i: int) -> int:
     return 0
 
 
+_PY_DEF = re.compile(r"^([ \t]*)(?:async[ \t]+)?def[ \t]+\w+")
+
+
+def _py_units_by_indent(text: str) -> list[str]:
+    """Python that this interpreter can't parse (Python 2, syntax newer than ours, a stray error) still has
+    functions: a def line and the lines indented under it."""
+    lines = text.expandtabs(8).splitlines()
+    out = []
+    for i, line in enumerate(lines):
+        m = _PY_DEF.match(line)
+        if not m:
+            continue
+        ind, j = len(m.group(1)), i + 1
+        while j < len(lines) and (not lines[j].strip() or len(lines[j]) - len(lines[j].lstrip()) > ind):
+            j += 1
+        out.append("\n".join(lines[i:j]).rstrip())
+    return out
+
+
 def code_units(text: str, ext: str) -> list[str]:
     """Source of every function or method: Python via ast, brace languages by matching braces."""
     if ext == ".py":
         try:
             tree = _py_parse(text)
-        except (SyntaxError, ValueError):
-            return []
+        except (SyntaxError, ValueError, RecursionError):
+            return _py_units_by_indent(text)
         return [seg for n in pyast.walk(tree) if isinstance(n, (pyast.FunctionDef, pyast.AsyncFunctionDef))
                 if (seg := pyast.get_source_segment(text, n))]
     if ext == ".rb":
@@ -626,15 +645,22 @@ def unit_tokens(text: str, ext: str) -> list[str]:
     return [t for t in normalize(text, ext) if t not in UNIT_DROP]
 
 
-UNIT_DATA = {"S", "N", "{", "}", "[", "]", "(", ")", ",", ":", ";", "="}
-UNIT_MAX_DATA = 0.6   # functions that are mostly literals (tool schemas, config tables) look alike everywhere
+UNIT_PUNCT = {"{", "}", "[", "]", "(", ")", ",", ":", ";", "="}
+UNIT_MAX_DATA = 0.5   # functions that are mostly literals (tool schemas, config tables) look alike everywhere
+
+
+def _mostly_data(raw: list[str]) -> bool:
+    """A function whose words are mostly string and number literals: a tool schema or a config table. Counted
+    over words, not punctuation: C and Go code is half brackets and semicolons and still code."""
+    words = [t for t in raw if t not in UNIT_PUNCT]
+    return not words or sum(t in ("S", "N") for t in words) / len(words) > UNIT_MAX_DATA
 
 
 def unit_fingerprints(text: str, ext: str) -> list[set[int]]:
     out = []
     for seg in code_units(text, ext):
         raw = normalize(seg, ext)
-        if not raw or sum(t in UNIT_DATA for t in raw) / len(raw) > UNIT_MAX_DATA:
+        if not raw or _mostly_data(raw):
             continue
         u = winnow([t for t in raw if t not in UNIT_DROP], UNIT_K, 6)
         if len(u) >= UNIT_MIN_FP:
@@ -646,7 +672,7 @@ def short_fingerprints(text: str, ext: str) -> list[set[int]]:
     out = []
     for seg in code_units(text, ext):
         raw = normalize(seg, ext)
-        if not raw or sum(t in UNIT_DATA for t in raw) / len(raw) > UNIT_MAX_DATA:
+        if not raw or _mostly_data(raw):
             continue
         toks = [t for t in raw if t not in UNIT_DROP]
         if SHORT_TOKENS[0] <= len(toks) <= SHORT_TOKENS[1]:
@@ -1379,6 +1405,13 @@ def _smallest_modulus(raw: list[int], got: list[int]) -> int | None:
     return best
 
 
+def _weak_modulus(c: dict, m: int | None) -> bool:
+    """True when f(key) % m can't tell this canary from others of its kind. A checksum's low 16 bits are its
+    running sum xor the salt, and that sum takes too few values: below 2^16, a power-of-two bucket count sees only
+    it, so two checksums with unrelated constants agree on all 12 probes about once in 2,000 pairs (round 11)."""
+    return c.get("kind") == "checksum" and m is not None and m <= 1 << 16 and (1 << 16) % m == 0
+
+
 def match_forms(forms: dict, c: dict) -> dict | None:
     """Compare one function's outputs, under every call form tried, with one canary.
 
@@ -1400,6 +1433,8 @@ def match_forms(forms: dict, c: dict) -> dict | None:
                 continue
         elif form.startswith("m:"):
             m = int(form[2:])
+            if _weak_modulus(c, m):
+                continue
             want = [canary_ref(k, m, c) for k in probes]
             if got != want or len(set(got)) < 3:
                 continue
@@ -1411,7 +1446,7 @@ def match_forms(forms: dict, c: dict) -> dict | None:
                 n = None
             else:
                 n = _smallest_modulus(raw, got)
-                if n is None:
+                if n is None or _weak_modulus(c, n):
                     continue
             if len(set(got)) < 3:
                 continue

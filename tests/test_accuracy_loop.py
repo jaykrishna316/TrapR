@@ -329,6 +329,86 @@ BIGP = "package other\n\nvar parts = []string{\n" + "\n".join(f'\t"{l.strip()}",
 bv = vault({"cli/big.go": BIGF, **GOFILL})
 check("templates: a whole copied script is strong", grade(BIGP, ".go", bv) == "strong", grade(BIGP, ".go", bv))
 
+# 12. small C functions are code, not data: brackets and semicolons don't make a config table
+CMAIN = """void main () {
+    int i, p, index, arr [40];
+    for (i = 2; index = 0, i <= 40; i++, index++) {
+        p = prime (i);
+        if (p == 1)
+            arr[index] = i;
+        else
+            arr[index] = 0;
+        printf ("%d\\n", arr [index]);
+    }
+}
+"""
+CREN = CMAIN.replace("int i, p,", "int k, r,").replace("(i = 2", "(k = 2").replace("i <= 40; i++", "k <= 40; k++") \
+    .replace("p = prime (i)", "r = prime (k)").replace("(p == 1)", "(r == 1)").replace("= i;", "= k;")
+check("data: a small C function is fingerprinted", bool(ts.short_fingerprints(CMAIN, ".c")))
+check("data: a config table still is not",
+      not ts.short_fingerprints('cfg_t t[] = { {"alpha", 1, "a"}, {"beta", 2, "b"}, {"gamma", 3, "c"}, {"delta", 4, "d"},'
+                                ' {"eps", 5, "e"}, {"zeta", 6, "f"}, {"eta", 7, "g"}, {"theta", 8, "h"} };\n'
+                                'int f() { return g("one", "two", "three", "four", "five", "six", "seven", 1, 2, 3, 4); }\n', ".c"))
+cv = vault({"src/primes.c": CMAIN})
+check("data: a renamed copy of a small C function is found", grade(CREN, ".c", cv) != "none", grade(CREN, ".c", cv))
+
+# 13. Python this interpreter can't parse (Python 2, newer syntax) still has functions
+PY2 = """def tally(rows, key):
+    totals = {}
+    for row in rows:
+        k = row[key]
+        if k not in totals:
+            totals[k] = 0
+        totals[k] = totals[k] + row['amount']
+    print 'rows', len(rows)
+    return sorted(totals.items(), key=lambda kv: -kv[1])
+"""
+check("python: functions of a file that won't parse are found", len(ts.code_units(PY2, ".py")) == 1)
+pv = vault({"legacy/report.py": PY2})
+PY2C = PY2.replace("tally", "summarize").replace("totals", "acc").replace("row", "rec")
+check("python: a renamed copy of an unparseable function is found", grade(PY2C, ".py", pv) != "none", grade(PY2C, ".py", pv))
+
+# 14. a short function edited in two places (a cast added, a size changed) is still a lead; the chance test guards
+CBUF = """int main (void) {
+    char *num, *p;
+    num = malloc (sizeof (char) * 100);
+    if (num == NULL)
+        exit (1);
+    memset (num, 0, sizeof (char) * 100);
+    p = num;
+    strncpy (num, "123056", 100 - 1);
+    *(p + 3) = '4';
+    printf ("%s\\n", num);
+    free (num);
+    return 0;
+}
+"""
+CBUFE = CBUF.replace("num = malloc", "num = (char*) malloc").replace("memset (num, 0, sizeof (char) * 100)", "memset (num, 0, 100)")
+bv = vault({"src/buf.c": CBUF})
+g14 = grade(CBUFE, ".c", bv)
+check("short: a short function edited in two places is a lead", g14 == "moderate", g14)
+
+# 15. scanning someone else's Python prints nothing about their invalid escapes
+import contextlib, io
+err = io.StringIO()
+with contextlib.redirect_stderr(err):
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("always")
+        ts._py_declarations_only('import re\nX = re.compile("\\d+")\n')
+check("python: no SyntaxWarning noise from scanned code", "SyntaxWarning" not in err.getvalue(), err.getvalue()[:80])
+
+# 16. two checksum canaries with unrelated constants: a power-of-two bucket count below 2^16 sees only the running
+# sum, so this pair agreed on all 12 probes at 16 buckets and a decoy read as a match
+ca = ts.canary_params((2196).to_bytes(4, "big") * 8, "cache_tag", "checksum")
+ca["lang"] = "py"
+cd = ts.make_decoy(ca, "cache_tag", (2203).to_bytes(4, "big") * 8)
+forms16 = {f"m:{m}": [ts.canary_ref(k, m, ca) for k in ts.canary_probes(cd)] for m in ts.HARNESS_MODS}
+own = {f"m:{m}": [ts.canary_ref(k, m, ca) for k in ts.canary_probes(ca)] for m in ts.HARNESS_MODS}
+m16 = ts.match_forms(forms16, cd)
+check("checksum: an unrelated checksum never matches at a small bucket count", not ts._strong(m16), m16)
+check("checksum: the canary itself still matches definitively", (ts.match_forms(own, ca) or {}).get("definitive") is True)
+
 n = sum(RESULTS)
 print(f"\n{n}/{len(RESULTS)} passed")
 sys.exit(0 if n == len(RESULTS) else 1)
