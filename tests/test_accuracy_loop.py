@@ -368,6 +368,36 @@ pv = vault({"legacy/report.py": PY2})
 PY2C = PY2.replace("tally", "summarize").replace("totals", "acc").replace("row", "rec")
 check("python: a renamed copy of an unparseable function is found", grade(PY2C, ".py", pv) != "none", grade(PY2C, ".py", pv))
 
+# 14. a short function edited in two places (a cast added, a size changed) is still a lead; the chance test guards
+CBUF = """int main (void) {
+    char *num, *p;
+    num = malloc (sizeof (char) * 100);
+    if (num == NULL)
+        exit (1);
+    memset (num, 0, sizeof (char) * 100);
+    p = num;
+    strncpy (num, "123056", 100 - 1);
+    *(p + 3) = '4';
+    printf ("%s\\n", num);
+    free (num);
+    return 0;
+}
+"""
+CBUFE = CBUF.replace("num = malloc", "num = (char*) malloc").replace("memset (num, 0, sizeof (char) * 100)", "memset (num, 0, 100)")
+bv = vault({"src/buf.c": CBUF})
+g14 = grade(CBUFE, ".c", bv)
+check("short: a short function edited in two places is a lead", g14 == "moderate", g14)
+
+# 15. scanning someone else's Python prints nothing about their invalid escapes
+import contextlib, io
+err = io.StringIO()
+with contextlib.redirect_stderr(err):
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("always")
+        ts._py_declarations_only('import re\nX = re.compile("\\d+")\n')
+check("python: no SyntaxWarning noise from scanned code", "SyntaxWarning" not in err.getvalue(), err.getvalue()[:80])
+
 n = sum(RESULTS)
 print(f"\n{n}/{len(RESULTS)} passed")
 sys.exit(0 if n == len(RESULTS) else 1)

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+**Accuracy loop, round 11**
+- **Short functions edited in two or three places are still a lead.** A short function (40 to 160 tokens) had to keep
+  70% of its 8-token sequences; a cast added and a size changed was enough to fall under that. The bar is now 60%,
+  with the same chance test. More renamed or lightly edited short copies are found in C, C#, Java and Python, and
+  BigCloneBench very strongly similar pairs 31% to 42%. Still a lead, never Strong alone;
+  the same 7 of 11,284 unrelated files flagged, 2 of 6,000 BigCloneBench unrelated pairs, semantic rewrites unchanged.
+- **No SyntaxWarning noise.** Scanning someone else's Python with invalid escapes (`"\\d"`) printed Python's warnings
+  to the terminal; every parse is now quiet.
+
 **Accuracy loop, round 10**
 - **Small C and Go functions are code, not data.** A function counted as a config table when 60% of its tokens
   were literals or punctuation, and ordinary C is mostly brackets and semicolons, so small C functions got no

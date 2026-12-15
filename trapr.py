@@ -153,7 +153,7 @@ def _generated_header(text: str) -> bool:
 
 def _py_declarations_only(text: str) -> bool:
     try:
-        tree = pyast.parse(text)
+        tree = _py_parse(text)
     except Exception:
         return False
     for n in tree.body:
@@ -533,7 +533,7 @@ UNIT_STRONG = 16      # ... and for Strong (needs 2+ functions; none of 11,300 u
 SHORT_K = 8           # short functions also keep every 8-token sequence: a small edit spoils fewer of them
 SHORT_TOKENS = (40, 160)   # function size (tokens) that gets them; longer ones have enough 12-token fingerprints
 SHORT_DISTINCT = 0.8  # share of a short function's sequences that must be distinct (not a repeated line pattern)
-SHORT_CONTAIN = 0.7   # share of those sequences a rewritten short function keeps (GPTCloneBench: 90%+ of copies)
+SHORT_CONTAIN = 0.6   # share of those sequences a rewritten short function keeps; the chance test still guards (round 11)
 UNIT_RATE_MIN = 200   # other functions' fingerprints needed to estimate a suspect's chance rate
 UNIT_WHOLE = 0.7      # a small function found (nearly) whole counts on its own, like BigCloneEval's 6-line clones
 UNIT_WHOLE_MIN = 7    # ... if it has this many fingerprints (about 40 tokens); shorter ones are everyday idioms
