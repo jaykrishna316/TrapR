@@ -1405,6 +1405,13 @@ def _smallest_modulus(raw: list[int], got: list[int]) -> int | None:
     return best
 
 
+def _weak_modulus(c: dict, m: int | None) -> bool:
+    """True when f(key) % m can't tell this canary from others of its kind. A checksum's low 16 bits are its
+    running sum xor the salt, and that sum takes too few values: below 2^16, a power-of-two bucket count sees only
+    it, so two checksums with unrelated constants agree on all 12 probes about once in 2,000 pairs (round 11)."""
+    return c.get("kind") == "checksum" and m is not None and m <= 1 << 16 and (1 << 16) % m == 0
+
+
 def match_forms(forms: dict, c: dict) -> dict | None:
     """Compare one function's outputs, under every call form tried, with one canary.
 
@@ -1426,6 +1433,8 @@ def match_forms(forms: dict, c: dict) -> dict | None:
                 continue
         elif form.startswith("m:"):
             m = int(form[2:])
+            if _weak_modulus(c, m):
+                continue
             want = [canary_ref(k, m, c) for k in probes]
             if got != want or len(set(got)) < 3:
                 continue
@@ -1437,7 +1446,7 @@ def match_forms(forms: dict, c: dict) -> dict | None:
                 n = None
             else:
                 n = _smallest_modulus(raw, got)
-                if n is None:
+                if n is None or _weak_modulus(c, n):
                     continue
             if len(set(got)) < 3:
                 continue

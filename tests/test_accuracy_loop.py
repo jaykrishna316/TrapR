@@ -398,6 +398,17 @@ with contextlib.redirect_stderr(err):
         ts._py_declarations_only('import re\nX = re.compile("\\d+")\n')
 check("python: no SyntaxWarning noise from scanned code", "SyntaxWarning" not in err.getvalue(), err.getvalue()[:80])
 
+# 16. two checksum canaries with unrelated constants: a power-of-two bucket count below 2^16 sees only the running
+# sum, so this pair agreed on all 12 probes at 16 buckets and a decoy read as a match
+ca = ts.canary_params((2196).to_bytes(4, "big") * 8, "cache_tag", "checksum")
+ca["lang"] = "py"
+cd = ts.make_decoy(ca, "cache_tag", (2203).to_bytes(4, "big") * 8)
+forms16 = {f"m:{m}": [ts.canary_ref(k, m, ca) for k in ts.canary_probes(cd)] for m in ts.HARNESS_MODS}
+own = {f"m:{m}": [ts.canary_ref(k, m, ca) for k in ts.canary_probes(ca)] for m in ts.HARNESS_MODS}
+m16 = ts.match_forms(forms16, cd)
+check("checksum: an unrelated checksum never matches at a small bucket count", not ts._strong(m16), m16)
+check("checksum: the canary itself still matches definitively", (ts.match_forms(own, ca) or {}).get("definitive") is True)
+
 n = sum(RESULTS)
 print(f"\n{n}/{len(RESULTS)} passed")
 sys.exit(0 if n == len(RESULTS) else 1)

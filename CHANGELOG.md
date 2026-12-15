@@ -10,6 +10,11 @@
   the same 7 of 11,284 unrelated files flagged, 2 of 6,000 BigCloneBench unrelated pairs, semantic rewrites unchanged.
 - **No SyntaxWarning noise.** Scanning someone else's Python with invalid escapes (`"\d"`) printed Python's warnings
   to the terminal; every parse is now quiet.
+- **ModelScope: a checksum canary no longer matches an unrelated checksum.** At a power-of-two bucket count below
+  2^16 (16, 256, 65536) a checksum canary's output is only its running sum, which takes too few values to count as a
+  full match: two checksums with unrelated constants agreed on all 12 probes about once in 2,000 pairs, so a probe
+  run could mark the memorizer's reply as matching the decoy, or another checksum as matching a canary. Those bucket
+  counts are no longer compared for checksum canaries; the canary itself still matches at every other count.
 
 **Accuracy loop, round 10**
 - **Small C and Go functions are code, not data.** A function counted as a config table when 60% of its tokens
